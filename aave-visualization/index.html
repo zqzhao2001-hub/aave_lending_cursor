@@ -1,0 +1,814 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>AAVE 协议可视化 — 借贷 & 闪电贷底层逻辑</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.1/dist/chart.umd.min.js"></script>
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.9/dist/katex.min.css">
+  <script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.9/dist/katex.min.js"></script>
+  <script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.9/dist/contrib/auto-render.min.js"></script>
+  <link rel="stylesheet" href="style.css">
+  <script>
+    tailwind.config = {
+      theme: {
+        extend: {
+          colors: {
+            aave: { primary: '#B6509E', secondary: '#2EBAC6', dark: '#0E1117', card: '#161B22', border: '#30363D', accent: '#58A6FF', warning: '#F0B90B', danger: '#F6465D', success: '#0ECB81' }
+          }
+        }
+      }
+    }
+  </script>
+</head>
+<body class="bg-aave-dark text-gray-200 min-h-screen">
+  <!-- Header -->
+  <header class="border-b border-aave-border bg-aave-card/80 backdrop-blur-md sticky top-0 z-50">
+    <div class="max-w-7xl mx-auto px-4 py-3 flex items-center justify-between">
+      <div class="flex items-center gap-3">
+        <div class="w-10 h-10 rounded-xl bg-gradient-to-br from-aave-primary to-aave-secondary flex items-center justify-center font-bold text-white text-lg">A</div>
+        <div>
+          <h1 class="text-lg font-bold bg-gradient-to-r from-aave-primary to-aave-secondary bg-clip-text text-transparent">AAVE Protocol Visualizer</h1>
+          <p class="text-xs text-gray-500">借贷 & 闪电贷底层逻辑可视化对比</p>
+        </div>
+      </div>
+      <div class="flex items-center gap-2">
+        <span class="text-xs text-gray-500 mr-2">V3/V4</span>
+        <div class="w-2 h-2 rounded-full bg-aave-success animate-pulse"></div>
+        <span class="text-xs text-aave-success">Live Simulation</span>
+      </div>
+    </div>
+  </header>
+
+  <!-- Navigation Tabs -->
+  <nav class="border-b border-aave-border bg-aave-card/50">
+    <div class="max-w-7xl mx-auto px-4 flex gap-1">
+      <button class="tab-btn active" data-tab="lending">
+        <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 21V5a2 2 0 00-2-2H7a2 2 0 00-2 2v16m14 0h2m-2 0h-5m-9 0H3m2 0h5M9 7h1m-1 4h1m4-4h1m-1 4h1m-5 10v-5a1 1 0 011-1h2a1 1 0 011 1v5m-4 0h4"/></svg>
+        常规借贷
+      </button>
+      <button class="tab-btn" data-tab="flashloan">
+        <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M13 10V3L4 14h7v7l9-11h-7z"/></svg>
+        闪电贷
+      </button>
+      <button class="tab-btn" data-tab="comparison">
+        <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 19v-6a2 2 0 00-2-2H5a2 2 0 00-2 2v6a2 2 0 002 2h2a2 2 0 002-2zm0 0V9a2 2 0 012-2h2a2 2 0 012 2v10m-6 0a2 2 0 002 2h2a2 2 0 002-2m0 0V5a2 2 0 012-2h2a2 2 0 012 2v14a2 2 0 01-2 2h-2a2 2 0 01-2-2z"/></svg>
+        对比模式
+      </button>
+    </div>
+  </nav>
+
+  <!-- =============== TAB 1: 常规借贷 =============== -->
+  <section id="tab-lending" class="tab-content active">
+    <div class="max-w-7xl mx-auto px-4 py-6 space-y-6">
+
+      <!-- Row 1: Liquidity Pool + Health Factor -->
+      <div class="grid grid-cols-1 lg:grid-cols-2 gap-6">
+
+        <!-- Liquidity Pool Tank -->
+        <div class="card">
+          <div class="card-header">
+            <h2 class="card-title">流动性池沙盒 <span class="text-xs text-gray-500">Liquidity Hub</span></h2>
+            <div class="formula-badge" data-formula="U = \\frac{Borrows}{Supply}">U 公式</div>
+          </div>
+          <div class="card-body">
+            <div class="flex gap-6">
+              <!-- Tank Visual -->
+              <div class="flex-shrink-0">
+                <div class="tank-container">
+                  <div class="tank-glass">
+                    <div id="tank-water" class="tank-water" style="height: 45%">
+                      <div class="tank-wave"></div>
+                      <div class="tank-wave tank-wave-2"></div>
+                    </div>
+                    <div class="tank-label" id="tank-util-label">45%</div>
+                  </div>
+                  <div class="text-center mt-2 text-xs text-gray-500">利用率 (U)</div>
+                </div>
+              </div>
+              <!-- Controls -->
+              <div class="flex-1 space-y-4">
+                <div>
+                  <div class="flex justify-between text-sm mb-1">
+                    <span>总供应量 (Supply)</span>
+                    <span id="supply-value" class="text-aave-secondary font-mono">$10,000</span>
+                  </div>
+                  <input type="range" id="supply-slider" min="1000" max="100000" value="10000" step="500" class="slider slider-supply w-full">
+                </div>
+                <div>
+                  <div class="flex justify-between text-sm mb-1">
+                    <span>总借款量 (Borrows)</span>
+                    <span id="borrow-value" class="text-aave-primary font-mono">$4,500</span>
+                  </div>
+                  <input type="range" id="borrow-slider" min="0" max="99000" value="4500" step="500" class="slider slider-borrow w-full">
+                </div>
+                <div class="grid grid-cols-3 gap-3 mt-4">
+                  <div class="stat-box">
+                    <div class="stat-label">利用率</div>
+                    <div class="stat-value" id="util-rate">45.00%</div>
+                  </div>
+                  <div class="stat-box">
+                    <div class="stat-label">借款利率</div>
+                    <div class="stat-value text-aave-warning" id="borrow-apy">3.82%</div>
+                  </div>
+                  <div class="stat-box">
+                    <div class="stat-label">供应利率</div>
+                    <div class="stat-value text-aave-success" id="supply-apy">1.55%</div>
+                  </div>
+                </div>
+                <!-- eMode Toggle -->
+                <div class="flex items-center gap-3 mt-2 p-3 rounded-lg bg-aave-dark/50 border border-aave-border">
+                  <label class="toggle-switch">
+                    <input type="checkbox" id="emode-toggle">
+                    <span class="toggle-slider"></span>
+                  </label>
+                  <div>
+                    <span class="text-sm font-medium">eMode 效率模式</span>
+                    <span class="text-xs text-gray-500 block">抵押率可提升至 97%</span>
+                  </div>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <!-- Health Factor Gauge -->
+        <div class="card">
+          <div class="card-header">
+            <h2 class="card-title">借贷压力测试仪 <span class="text-xs text-gray-500">Health Factor</span></h2>
+            <div class="formula-badge" data-formula="HF = \\frac{Collateral \\times Threshold}{Debt}">HF 公式</div>
+          </div>
+          <div class="card-body">
+            <div class="flex flex-col items-center">
+              <!-- Gauge -->
+              <div class="gauge-container">
+                <canvas id="hf-gauge" width="280" height="160"></canvas>
+                <div class="gauge-value" id="hf-display">
+                  <div class="text-3xl font-bold" id="hf-number">2.50</div>
+                  <div class="text-xs text-gray-500">Health Factor</div>
+                </div>
+              </div>
+              <!-- Balance Visual -->
+              <div class="balance-beam mt-4" id="balance-beam">
+                <div class="balance-fulcrum"></div>
+                <div class="balance-bar" id="balance-bar">
+                  <div class="balance-left">
+                    <div class="balance-weight bg-aave-success" id="collateral-weight"></div>
+                    <span class="text-xs mt-1">抵押品</span>
+                  </div>
+                  <div class="balance-right">
+                    <div class="balance-weight bg-aave-danger" id="debt-weight"></div>
+                    <span class="text-xs mt-1">债务</span>
+                  </div>
+                </div>
+              </div>
+              <!-- HF Controls -->
+              <div class="w-full mt-4 space-y-3">
+                <div>
+                  <div class="flex justify-between text-sm mb-1">
+                    <span>抵押品价值 ($)</span>
+                    <span id="collateral-value" class="font-mono text-aave-success">$10,000</span>
+                  </div>
+                  <input type="range" id="collateral-slider" min="1000" max="100000" value="10000" step="500" class="slider slider-supply w-full">
+                </div>
+                <div>
+                  <div class="flex justify-between text-sm mb-1">
+                    <span>债务价值 ($)</span>
+                    <span id="debt-value" class="font-mono text-aave-danger">$4,000</span>
+                  </div>
+                  <input type="range" id="debt-slider" min="500" max="80000" value="4000" step="500" class="slider slider-borrow w-full">
+                </div>
+                <div>
+                  <div class="flex justify-between text-sm mb-1">
+                    <span>价格波动模拟</span>
+                    <span id="price-vol" class="font-mono">0%</span>
+                  </div>
+                  <input type="range" id="volatility-slider" min="-50" max="50" value="0" step="1" class="slider slider-vol w-full">
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <!-- Row 2: Interest Rate Curve + Liquidation -->
+      <div class="grid grid-cols-1 lg:grid-cols-2 gap-6">
+
+        <!-- Interest Rate Curve -->
+        <div class="card">
+          <div class="card-header">
+            <h2 class="card-title">利率曲线动态图 <span class="text-xs text-gray-500">Interest Rate Model</span></h2>
+            <div class="flex gap-2">
+              <button class="mode-btn active" data-rate="variable">浮动利率</button>
+              <button class="mode-btn" data-rate="stable">固定利率</button>
+              <button class="mode-btn" data-rate="both">对比</button>
+            </div>
+          </div>
+          <div class="card-body">
+            <div class="relative">
+              <canvas id="rate-chart" height="220"></canvas>
+              <div id="optimal-tooltip" class="optimal-tooltip hidden">
+                <div class="font-bold text-aave-warning">拐点 (Optimal Point)</div>
+                <div class="text-xs">利率在此点后陡增以保护流动性</div>
+              </div>
+            </div>
+            <div class="flex justify-between mt-3 text-xs text-gray-500">
+              <span>0% 利用率</span>
+              <span class="text-aave-warning">← 80% 最优点 →</span>
+              <span>100% 利用率</span>
+            </div>
+          </div>
+        </div>
+
+        <!-- Liquidation Simulator -->
+        <div class="card">
+          <div class="card-header">
+            <h2 class="card-title">清算模拟器 <span class="text-xs text-gray-500">Liquidation Auction</span></h2>
+            <div id="liquidation-status" class="status-badge status-safe">安全</div>
+          </div>
+          <div class="card-body">
+            <div id="liquidation-panel">
+              <div id="liquidation-safe" class="text-center py-6">
+                <div class="text-6xl mb-3 opacity-30">🛡️</div>
+                <p class="text-gray-500">当前健康因子安全 (HF ≥ 1)</p>
+                <p class="text-xs text-gray-600 mt-1">调低抵押品价值或提高债务以触发清算</p>
+              </div>
+              <div id="liquidation-danger" class="hidden">
+                <div class="alert-danger mb-4">
+                  <div class="flex items-center gap-2 mb-2">
+                    <span class="text-xl">🚨</span>
+                    <span class="font-bold text-aave-danger">清算警报! HF &lt; 1</span>
+                  </div>
+                  <p class="text-sm text-gray-400">该仓位可被清算，清算者可获得 5-10% 的清算奖金</p>
+                </div>
+                <div class="space-y-3">
+                  <div class="liq-info-row">
+                    <span>可清算债务 (50%)</span>
+                    <span id="liq-debt" class="font-mono text-aave-danger">$2,000</span>
+                  </div>
+                  <div class="liq-info-row">
+                    <span>清算奖金 (5%)</span>
+                    <span id="liq-bonus" class="font-mono text-aave-warning">$100</span>
+                  </div>
+                  <div class="liq-info-row">
+                    <span>清算后抵押品</span>
+                    <span id="liq-remaining" class="font-mono text-aave-secondary">$5,900</span>
+                  </div>
+                  <button id="liquidate-btn" class="w-full mt-4 py-3 rounded-xl bg-gradient-to-r from-aave-danger to-red-700 text-white font-bold hover:opacity-90 transition-all active:scale-95">
+                    ⚡ 执行清算
+                  </button>
+                </div>
+                <div id="liquidation-animation" class="hidden mt-4">
+                  <div class="liq-flow">
+                    <div class="liq-flow-step">
+                      <div class="liq-node bg-aave-danger">债务</div>
+                      <div class="liq-arrow">→</div>
+                      <div class="liq-node bg-aave-warning">清算者</div>
+                      <div class="liq-arrow">→</div>
+                      <div class="liq-node bg-aave-success">偿还</div>
+                    </div>
+                    <div class="text-xs text-center text-gray-500 mt-2">抵押品 → 清算者 (含奖金) | 债务 → 协议偿还</div>
+                  </div>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <!-- Row 3: Risk Modules -->
+      <div class="card">
+        <div class="card-header">
+          <h2 class="card-title">风险沙盘 <span class="text-xs text-gray-500">Risk Sandbox</span></h2>
+        </div>
+        <div class="card-body">
+          <div class="grid grid-cols-1 md:grid-cols-3 gap-4">
+            <div class="risk-card">
+              <div class="risk-icon">🔮</div>
+              <h3 class="risk-title">预言机操纵风险</h3>
+              <p class="risk-desc">模拟 Chainlink 价格偏离</p>
+              <button class="risk-btn" id="btn-black-swan">模拟黑天鹅事件</button>
+              <div id="oracle-result" class="risk-result hidden"></div>
+            </div>
+            <div class="risk-card">
+              <div class="risk-icon">💀</div>
+              <h3 class="risk-title">坏账与储备金缺口</h3>
+              <p class="risk-desc">清算不及时产生的坏账</p>
+              <button class="risk-btn" id="btn-bad-debt">模拟坏账情景</button>
+              <div id="baddebt-result" class="risk-result hidden"></div>
+            </div>
+            <div class="risk-card">
+              <div class="risk-icon">🌐</div>
+              <h3 class="risk-title">V4 Hub 中心化忧虑</h3>
+              <p class="risk-desc">Hub-Spoke 架构单点风险</p>
+              <button class="risk-btn" id="btn-hub-risk">查看架构风险</button>
+              <div id="hub-result" class="risk-result hidden"></div>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <!-- Hub-Spoke Architecture -->
+      <div class="card">
+        <div class="card-header">
+          <h2 class="card-title">V4 Hub-Spoke 架构 <span class="text-xs text-gray-500">Unified Liquidity Layer</span></h2>
+        </div>
+        <div class="card-body flex justify-center">
+          <canvas id="hub-spoke-canvas" width="600" height="350"></canvas>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- =============== TAB 2: 闪电贷 =============== -->
+  <section id="tab-flashloan" class="tab-content hidden">
+    <div class="max-w-7xl mx-auto px-4 py-6 space-y-6">
+
+      <!-- Atomic Timeline -->
+      <div class="card">
+        <div class="card-header">
+          <h2 class="card-title">原子交易时间轴 <span class="text-xs text-gray-500">The Atomic Timeline</span></h2>
+          <div class="formula-badge" data-formula="Balance_{End} \\ge Balance_{Start} + Fee_{0.09\\%}">还款公式</div>
+        </div>
+        <div class="card-body">
+          <div class="timeline-container">
+            <div class="timeline-track">
+              <div class="timeline-phase phase-borrow" id="phase-borrow">
+                <div class="phase-icon">📥</div>
+                <div class="phase-label">借入 (Borrow)</div>
+                <div class="phase-detail" id="phase-borrow-detail">等待开始...</div>
+              </div>
+              <div class="timeline-connector" id="conn-1"><div class="connector-flow"></div></div>
+              <div class="timeline-phase phase-execute" id="phase-execute">
+                <div class="phase-icon">⚙️</div>
+                <div class="phase-label">执行 (Execute)</div>
+                <div class="phase-detail" id="phase-execute-detail">选择操作模块</div>
+              </div>
+              <div class="timeline-connector" id="conn-2"><div class="connector-flow"></div></div>
+              <div class="timeline-phase phase-repay" id="phase-repay">
+                <div class="phase-icon">📤</div>
+                <div class="phase-label">归还 (Repay)</div>
+                <div class="phase-detail" id="phase-repay-detail">等待执行...</div>
+              </div>
+            </div>
+            <!-- Operation Blocks (Lego) -->
+            <div class="mt-6">
+              <div class="text-sm text-gray-400 mb-2">拖拽操作模块到执行阶段：</div>
+              <div class="flex flex-wrap gap-3" id="operation-blocks">
+                <div class="op-block" draggable="true" data-op="swap">
+                  <span class="op-icon">🔄</span> Swap 兑换
+                </div>
+                <div class="op-block" draggable="true" data-op="liquidate">
+                  <span class="op-icon">⚡</span> Liquidate 清算
+                </div>
+                <div class="op-block" draggable="true" data-op="collateral-swap">
+                  <span class="op-icon">🔁</span> Collateral Swap
+                </div>
+                <div class="op-block" draggable="true" data-op="arbitrage">
+                  <span class="op-icon">📈</span> Arbitrage 套利
+                </div>
+              </div>
+              <div id="execute-drop-zone" class="drop-zone mt-3">
+                <span class="text-gray-600">将操作模块拖入此处</span>
+              </div>
+            </div>
+            <!-- Ghost Balance -->
+            <div class="mt-4 p-4 rounded-xl bg-aave-dark/80 border border-aave-border">
+              <div class="flex justify-between items-center mb-2">
+                <span class="text-sm font-medium">账户余额状态 (幽灵状态)</span>
+                <span id="flash-balance-status" class="text-xs px-2 py-1 rounded-full bg-gray-800 text-gray-400">等待中</span>
+              </div>
+              <div class="balance-bar-visual">
+                <div class="balance-segment" id="flash-initial">
+                  <div class="text-xs">初始余额</div>
+                  <div class="font-mono text-sm" id="flash-initial-val">$1,000</div>
+                </div>
+                <div class="balance-segment ghost" id="flash-borrowed">
+                  <div class="text-xs">借入金额</div>
+                  <div class="font-mono text-sm" id="flash-borrowed-val">$0</div>
+                </div>
+                <div class="balance-segment" id="flash-profit">
+                  <div class="text-xs">净利润/亏损</div>
+                  <div class="font-mono text-sm" id="flash-profit-val">$0</div>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <!-- Callback Lab + Arbitrage Simulator -->
+      <div class="grid grid-cols-1 lg:grid-cols-2 gap-6">
+        <!-- Callback Function Lab -->
+        <div class="card">
+          <div class="card-header">
+            <h2 class="card-title">回调函数实验室 <span class="text-xs text-gray-500">Callback Lab</span></h2>
+          </div>
+          <div class="card-body">
+            <div class="code-block" id="callback-code">
+              <div class="code-line" id="code-line-1"><span class="code-keyword">function</span> <span class="code-func">executeOperation</span>(</div>
+              <div class="code-line" id="code-line-2">  address[] assets,</div>
+              <div class="code-line" id="code-line-3">  uint256[] amounts,</div>
+              <div class="code-line" id="code-line-4">  uint256[] premiums</div>
+              <div class="code-line" id="code-line-5">) <span class="code-keyword">external</span> <span class="code-keyword">returns</span> (bool) {</div>
+              <div class="code-line" id="code-line-6">  <span class="code-comment">// 1. 接收闪电贷资金</span></div>
+              <div class="code-line highlight-green" id="code-line-7">  uint256 borrowed = amounts[0];</div>
+              <div class="code-line" id="code-line-8">  <span class="code-comment">// 2. 执行自定义逻辑 (套利/清算)</span></div>
+              <div class="code-line highlight-blue" id="code-line-9">  uint256 profit = <span class="code-func">executeStrategy</span>(borrowed);</div>
+              <div class="code-line" id="code-line-10">  <span class="code-comment">// 3. 计算应还金额 = 本金 + 手续费</span></div>
+              <div class="code-line" id="code-line-11">  uint256 amountOwed = amounts[0] + premiums[0];</div>
+              <div class="code-line" id="code-line-12">  <span class="code-comment">// 4. 原子性检查：还不上就回滚</span></div>
+              <div class="code-line highlight-red" id="code-line-13">  <span class="code-keyword">require</span>(balance >= amountOwed, <span class="code-string">"Insufficient"</span>);</div>
+              <div class="code-line" id="code-line-14">  IERC20(assets[0]).<span class="code-func">approve</span>(pool, amountOwed);</div>
+              <div class="code-line" id="code-line-15">  <span class="code-keyword">return</span> <span class="code-bool">true</span>;</div>
+              <div class="code-line" id="code-line-16">}</div>
+            </div>
+            <div class="flex gap-3 mt-4">
+              <button id="btn-run-callback" class="flex-1 py-2 rounded-lg bg-aave-success/20 text-aave-success border border-aave-success/30 hover:bg-aave-success/30 transition-all text-sm font-medium">
+                ▶ 执行成功路径
+              </button>
+              <button id="btn-revert-callback" class="flex-1 py-2 rounded-lg bg-aave-danger/20 text-aave-danger border border-aave-danger/30 hover:bg-aave-danger/30 transition-all text-sm font-medium">
+                ✕ 执行失败回滚
+              </button>
+            </div>
+            <div id="callback-result" class="mt-3 hidden"></div>
+          </div>
+        </div>
+
+        <!-- Arbitrage Simulator -->
+        <div class="card">
+          <div class="card-header">
+            <h2 class="card-title">套利仿真器 <span class="text-xs text-gray-500">Arbitrage Simulator</span></h2>
+          </div>
+          <div class="card-body space-y-4">
+            <div class="grid grid-cols-2 gap-4">
+              <div>
+                <label class="text-sm text-gray-400">DEX A 价格</label>
+                <input type="number" id="dex-a-price" value="2000" class="input-field" step="10">
+              </div>
+              <div>
+                <label class="text-sm text-gray-400">DEX B 价格</label>
+                <input type="number" id="dex-b-price" value="2050" class="input-field" step="10">
+              </div>
+              <div>
+                <label class="text-sm text-gray-400">闪电贷金额 ($)</label>
+                <input type="number" id="flash-amount" value="100000" class="input-field" step="10000">
+              </div>
+              <div>
+                <label class="text-sm text-gray-400">Gas 费用 ($)</label>
+                <input type="number" id="gas-fee" value="50" class="input-field" step="5">
+              </div>
+            </div>
+            <div class="p-4 rounded-xl bg-aave-dark border border-aave-border">
+              <div class="text-sm text-gray-400 mb-2">收益计算</div>
+              <div class="grid grid-cols-2 gap-3 text-sm">
+                <div class="flex justify-between"><span>价差收益</span><span id="arb-spread" class="font-mono">$0</span></div>
+                <div class="flex justify-between"><span>闪电贷手续费 (0.09%)</span><span id="arb-fee" class="font-mono text-aave-danger">-$0</span></div>
+                <div class="flex justify-between"><span>Gas 费用</span><span id="arb-gas" class="font-mono text-aave-danger">-$0</span></div>
+                <div class="flex justify-between font-bold"><span>净利润</span><span id="arb-profit" class="font-mono">$0</span></div>
+              </div>
+            </div>
+            <button id="btn-simulate-arb" class="w-full py-3 rounded-xl bg-gradient-to-r from-aave-primary to-aave-secondary text-white font-bold hover:opacity-90 transition-all active:scale-95">
+              ⚡ 执行套利模拟
+            </button>
+            <div id="arb-visual" class="hidden">
+              <div class="arb-flow">
+                <div class="arb-node" id="arb-vault">AAVE Vault</div>
+                <div class="arb-arrow" id="arb-arrow-1">→</div>
+                <div class="arb-node" id="arb-dexa">DEX A</div>
+                <div class="arb-arrow" id="arb-arrow-2">→</div>
+                <div class="arb-node" id="arb-dexb">DEX B</div>
+                <div class="arb-arrow" id="arb-arrow-3">→</div>
+                <div class="arb-node" id="arb-repay">Repay</div>
+              </div>
+            </div>
+            <div id="arb-result" class="hidden"></div>
+          </div>
+        </div>
+      </div>
+
+      <!-- Flash Loan Risks -->
+      <div class="card">
+        <div class="card-header">
+          <h2 class="card-title">闪电贷风险沙盘 <span class="text-xs text-gray-500">Flash Loan Risks</span></h2>
+        </div>
+        <div class="card-body">
+          <div class="grid grid-cols-1 md:grid-cols-3 gap-4">
+            <div class="risk-card">
+              <div class="risk-icon">⛽</div>
+              <h3 class="risk-title">Gas 费不可回滚</h3>
+              <p class="risk-desc">交易回滚但 Gas 照扣</p>
+              <button class="risk-btn" id="btn-gas-risk">模拟 Gas 损失</button>
+              <div id="gas-risk-result" class="risk-result hidden"></div>
+            </div>
+            <div class="risk-card">
+              <div class="risk-icon">🥪</div>
+              <h3 class="risk-title">三明治攻击</h3>
+              <p class="risk-desc">Mempool 中被 MEV 机器人夹击</p>
+              <button class="risk-btn" id="btn-sandwich">模拟三明治攻击</button>
+              <div id="sandwich-result" class="risk-result hidden"></div>
+            </div>
+            <div class="risk-card">
+              <div class="risk-icon">🎯</div>
+              <h3 class="risk-title">预言机价格操纵</h3>
+              <p class="risk-desc">闪电贷操纵 DEX 价格</p>
+              <button class="risk-btn" id="btn-oracle-attack">模拟价格操纵</button>
+              <div id="oracle-attack-result" class="risk-result hidden"></div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- =============== TAB 3: 对比模式 =============== -->
+  <section id="tab-comparison" class="tab-content hidden">
+    <div class="max-w-7xl mx-auto px-4 py-6 space-y-6">
+
+      <!-- Comparison Header -->
+      <div class="text-center py-4">
+        <h2 class="text-2xl font-bold bg-gradient-to-r from-aave-primary to-aave-secondary bg-clip-text text-transparent">常规借贷 vs 闪电贷 全方位对比</h2>
+        <p class="text-gray-500 text-sm mt-1">理解两种借贷模式的底层逻辑差异</p>
+      </div>
+
+      <!-- Core Comparison Table -->
+      <div class="card">
+        <div class="card-header">
+          <h2 class="card-title">核心机制对比</h2>
+        </div>
+        <div class="card-body overflow-x-auto">
+          <table class="comparison-table w-full">
+            <thead>
+              <tr>
+                <th class="text-left">维度</th>
+                <th><div class="flex items-center justify-center gap-2"><span class="w-3 h-3 rounded-full bg-aave-secondary"></span>常规借贷</div></th>
+                <th><div class="flex items-center justify-center gap-2"><span class="w-3 h-3 rounded-full bg-aave-primary"></span>闪电贷</div></th>
+              </tr>
+            </thead>
+            <tbody id="comparison-tbody"></tbody>
+          </table>
+        </div>
+      </div>
+
+      <!-- Visual Flow Comparison -->
+      <div class="grid grid-cols-1 lg:grid-cols-2 gap-6">
+        <div class="card">
+          <div class="card-header">
+            <h2 class="card-title flex items-center gap-2">
+              <span class="w-3 h-3 rounded-full bg-aave-secondary"></span>
+              常规借贷流程
+            </h2>
+          </div>
+          <div class="card-body">
+            <div class="flow-diagram" id="lending-flow">
+              <div class="flow-step flow-active">
+                <div class="flow-number">1</div>
+                <div class="flow-content">
+                  <div class="font-medium">存入抵押品</div>
+                  <div class="text-xs text-gray-500">用户存入 ETH/USDC 等资产</div>
+                </div>
+              </div>
+              <div class="flow-connector">▼</div>
+              <div class="flow-step">
+                <div class="flow-number">2</div>
+                <div class="flow-content">
+                  <div class="font-medium">获得 aToken</div>
+                  <div class="text-xs text-gray-500">代表存款权益的计息代币</div>
+                </div>
+              </div>
+              <div class="flow-connector">▼</div>
+              <div class="flow-step">
+                <div class="flow-number">3</div>
+                <div class="flow-content">
+                  <div class="font-medium">借出资产</div>
+                  <div class="text-xs text-gray-500">基于 LTV 比率借出</div>
+                </div>
+              </div>
+              <div class="flow-connector">▼</div>
+              <div class="flow-step">
+                <div class="flow-number">4</div>
+                <div class="flow-content">
+                  <div class="font-medium">持续还款</div>
+                  <div class="text-xs text-gray-500">随时间偿还本息</div>
+                </div>
+              </div>
+              <div class="flow-connector flow-danger">▼ HF &lt; 1</div>
+              <div class="flow-step flow-danger-step">
+                <div class="flow-number">!</div>
+                <div class="flow-content">
+                  <div class="font-medium text-aave-danger">可能被清算</div>
+                  <div class="text-xs text-gray-500">抵押品被拍卖偿还债务</div>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <div class="card">
+          <div class="card-header">
+            <h2 class="card-title flex items-center gap-2">
+              <span class="w-3 h-3 rounded-full bg-aave-primary"></span>
+              闪电贷流程
+            </h2>
+          </div>
+          <div class="card-body">
+            <div class="flow-diagram" id="flashloan-flow">
+              <div class="flow-step flow-active">
+                <div class="flow-number">1</div>
+                <div class="flow-content">
+                  <div class="font-medium">发起闪电贷</div>
+                  <div class="text-xs text-gray-500">无需抵押，单笔交易内完成</div>
+                </div>
+              </div>
+              <div class="flow-connector">▼</div>
+              <div class="flow-step">
+                <div class="flow-number">2</div>
+                <div class="flow-content">
+                  <div class="font-medium">接收巨额资金</div>
+                  <div class="text-xs text-gray-500">可借出池中全部流动性</div>
+                </div>
+              </div>
+              <div class="flow-connector">▼</div>
+              <div class="flow-step">
+                <div class="flow-number">3</div>
+                <div class="flow-content">
+                  <div class="font-medium">执行回调逻辑</div>
+                  <div class="text-xs text-gray-500">套利 / 清算 / 抵押品互换</div>
+                </div>
+              </div>
+              <div class="flow-connector">▼</div>
+              <div class="flow-step">
+                <div class="flow-number">4</div>
+                <div class="flow-content">
+                  <div class="font-medium">归还本金 + 0.09% 手续费</div>
+                  <div class="text-xs text-gray-500">必须在同一交易内完成</div>
+                </div>
+              </div>
+              <div class="flow-connector flow-danger">✕ 余额不足</div>
+              <div class="flow-step flow-revert-step">
+                <div class="flow-number">↩</div>
+                <div class="flow-content">
+                  <div class="font-medium text-aave-warning">整笔交易回滚</div>
+                  <div class="text-xs text-gray-500">一切恢复原状 (Gas 除外)</div>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <!-- Risk Comparison Radar -->
+      <div class="card">
+        <div class="card-header">
+          <h2 class="card-title">风险维度对比</h2>
+        </div>
+        <div class="card-body">
+          <div class="grid grid-cols-1 lg:grid-cols-2 gap-6">
+            <div class="flex justify-center">
+              <canvas id="risk-radar" width="400" height="400"></canvas>
+            </div>
+            <div class="space-y-4" id="risk-comparison-details">
+              <div class="risk-compare-item">
+                <div class="flex justify-between items-center mb-1">
+                  <span class="text-sm font-medium">抵押品风险</span>
+                  <div class="flex gap-2 text-xs">
+                    <span class="text-aave-secondary">常规: 高</span>
+                    <span class="text-aave-primary">闪电贷: 无</span>
+                  </div>
+                </div>
+                <div class="h-2 rounded-full bg-aave-dark flex overflow-hidden">
+                  <div class="h-full bg-aave-secondary" style="width: 80%"></div>
+                </div>
+                <div class="h-2 rounded-full bg-aave-dark flex overflow-hidden mt-1">
+                  <div class="h-full bg-aave-primary" style="width: 5%"></div>
+                </div>
+              </div>
+              <div class="risk-compare-item">
+                <div class="flex justify-between items-center mb-1">
+                  <span class="text-sm font-medium">清算风险</span>
+                  <div class="flex gap-2 text-xs">
+                    <span class="text-aave-secondary">常规: 高</span>
+                    <span class="text-aave-primary">闪电贷: 无</span>
+                  </div>
+                </div>
+                <div class="h-2 rounded-full bg-aave-dark flex overflow-hidden">
+                  <div class="h-full bg-aave-secondary" style="width: 75%"></div>
+                </div>
+                <div class="h-2 rounded-full bg-aave-dark flex overflow-hidden mt-1">
+                  <div class="h-full bg-aave-primary" style="width: 0%"></div>
+                </div>
+              </div>
+              <div class="risk-compare-item">
+                <div class="flex justify-between items-center mb-1">
+                  <span class="text-sm font-medium">Gas 损失风险</span>
+                  <div class="flex gap-2 text-xs">
+                    <span class="text-aave-secondary">常规: 低</span>
+                    <span class="text-aave-primary">闪电贷: 高</span>
+                  </div>
+                </div>
+                <div class="h-2 rounded-full bg-aave-dark flex overflow-hidden">
+                  <div class="h-full bg-aave-secondary" style="width: 20%"></div>
+                </div>
+                <div class="h-2 rounded-full bg-aave-dark flex overflow-hidden mt-1">
+                  <div class="h-full bg-aave-primary" style="width: 85%"></div>
+                </div>
+              </div>
+              <div class="risk-compare-item">
+                <div class="flex justify-between items-center mb-1">
+                  <span class="text-sm font-medium">MEV/三明治攻击</span>
+                  <div class="flex gap-2 text-xs">
+                    <span class="text-aave-secondary">常规: 低</span>
+                    <span class="text-aave-primary">闪电贷: 极高</span>
+                  </div>
+                </div>
+                <div class="h-2 rounded-full bg-aave-dark flex overflow-hidden">
+                  <div class="h-full bg-aave-secondary" style="width: 15%"></div>
+                </div>
+                <div class="h-2 rounded-full bg-aave-dark flex overflow-hidden mt-1">
+                  <div class="h-full bg-aave-primary" style="width: 95%"></div>
+                </div>
+              </div>
+              <div class="risk-compare-item">
+                <div class="flex justify-between items-center mb-1">
+                  <span class="text-sm font-medium">预言机依赖</span>
+                  <div class="flex gap-2 text-xs">
+                    <span class="text-aave-secondary">常规: 高</span>
+                    <span class="text-aave-primary">闪电贷: 中</span>
+                  </div>
+                </div>
+                <div class="h-2 rounded-full bg-aave-dark flex overflow-hidden">
+                  <div class="h-full bg-aave-secondary" style="width: 80%"></div>
+                </div>
+                <div class="h-2 rounded-full bg-aave-dark flex overflow-hidden mt-1">
+                  <div class="h-full bg-aave-primary" style="width: 50%"></div>
+                </div>
+              </div>
+              <div class="risk-compare-item">
+                <div class="flex justify-between items-center mb-1">
+                  <span class="text-sm font-medium">时间风险</span>
+                  <div class="flex gap-2 text-xs">
+                    <span class="text-aave-secondary">常规: 持续</span>
+                    <span class="text-aave-primary">闪电贷: 瞬时</span>
+                  </div>
+                </div>
+                <div class="h-2 rounded-full bg-aave-dark flex overflow-hidden">
+                  <div class="h-full bg-aave-secondary" style="width: 90%"></div>
+                </div>
+                <div class="h-2 rounded-full bg-aave-dark flex overflow-hidden mt-1">
+                  <div class="h-full bg-aave-primary" style="width: 10%"></div>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <!-- Key Insights -->
+      <div class="card">
+        <div class="card-header">
+          <h2 class="card-title">关键洞察</h2>
+        </div>
+        <div class="card-body">
+          <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
+            <div class="insight-card insight-lending">
+              <h3 class="font-bold text-aave-secondary mb-2">常规借贷的本质</h3>
+              <ul class="text-sm space-y-1 text-gray-400">
+                <li>• 超额抵押制度：借 $1 需抵押 $1.5+</li>
+                <li>• 时间维度风险：持仓期间持续面临清算</li>
+                <li>• 利率是动态的：由供需博弈实时决定</li>
+                <li>• 清算是安全阀：保护协议不产生坏账</li>
+                <li>• eMode 可提升资本效率但增加风险</li>
+              </ul>
+            </div>
+            <div class="insight-card insight-flash">
+              <h3 class="font-bold text-aave-primary mb-2">闪电贷的本质</h3>
+              <ul class="text-sm space-y-1 text-gray-400">
+                <li>• 原子性保障：要么全部成功，要么全部回滚</li>
+                <li>• 零抵押借贷：信用来自代码而非资产</li>
+                <li>• 单笔交易内完成：借-用-还在同一区块</li>
+                <li>• 风险转移到 Gas：失败的交易也要付 Gas</li>
+                <li>• 是 DeFi 套利和清算的核心基础设施</li>
+              </ul>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- Formula Tooltip -->
+  <div id="formula-tooltip" class="formula-tooltip hidden">
+    <div id="formula-content"></div>
+  </div>
+
+  <!-- Revert Stamp -->
+  <div id="revert-stamp" class="revert-stamp hidden">
+    <div class="stamp-text">REVERTED</div>
+  </div>
+
+  <script src="app.js"></script>
+  <script src="flash-loan.js"></script>
+  <script src="comparison.js"></script>
+</body>
+</html>
